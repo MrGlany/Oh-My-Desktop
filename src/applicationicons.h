@@ -13,6 +13,7 @@ public:
     QIcon icon(const QFileInfo &file,bool ignoreOverride=false);
     QString overridePath(const QFileInfo &file)const;
     bool setOverride(const QFileInfo &file,const QString &image);
+    void invalidate(const QFileInfo &file);
     void moveOverride(const QString &oldPath,const QString &newPath);
 signals:
     void changed(const QString &path);

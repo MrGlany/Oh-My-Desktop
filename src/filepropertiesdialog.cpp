@@ -1,6 +1,10 @@
 #include "filepropertiesdialog.h"
 #include "desktopconstants.h"
 #include "applicationicons.h"
+#include "commandshortcut.h"
+#include <QCheckBox>
+#include <QPlainTextEdit>
+#include "themeutil.h"
 
 #include <QDialogButtonBox>
 #include <QFile>
@@ -51,6 +55,7 @@ FilePropertiesDialog::FilePropertiesDialog(const QFileInfo &info, QWidget *paren
 {
     m_fileIdentity=fileIdentity(info.absoluteFilePath());
     setWindowTitle("Свойства");
+    setPalette(desktopThemePalette());
     setObjectName("PropertiesDialog");
     setFixedWidth(kPropertiesDialogWidth);
     setSizeGripEnabled(false);
@@ -130,6 +135,7 @@ FilePropertiesDialog::FilePropertiesDialog(const QFileInfo &info, QWidget *paren
         m_nameEdit = new QLineEdit(launcherGroup);
         m_execEdit = new QLineEdit(launcherGroup);
         m_iconEdit = new QLineEdit(launcherGroup);
+        m_nameEdit->setObjectName("LauncherName");m_execEdit->setObjectName("LauncherCommand");m_iconEdit->setObjectName("LauncherIcon");
 
         launcherForm->addRow("Название:", m_nameEdit);
         launcherForm->addRow("Команда:", m_execEdit);
@@ -137,13 +143,32 @@ FilePropertiesDialog::FilePropertiesDialog(const QFileInfo &info, QWidget *paren
         contentLayout->addWidget(launcherGroup);
 
         loadDesktopEntryFields();
+        if(m_isCommand){
+            CommandShortcutData data;QString error;
+            if(CommandShortcut::decode(m_originalEntry,&data,&error)){
+                setFixedWidth(520);
+                m_execEdit->hide();if(auto *label=launcherForm->labelForField(m_execEdit))label->hide();
+                m_commandEdit=new QPlainTextEdit(data.command,launcherGroup);m_commandEdit->setObjectName("LauncherShellCommand");m_commandEdit->setFixedHeight(70);launcherForm->addRow("Команда (sh):",m_commandEdit);m_originalFields[1]=data.command;
+                m_directoryEdit=new QLineEdit(data.directory,launcherGroup);m_directoryEdit->setObjectName("LauncherDirectory");launcherForm->addRow("Рабочая папка:",m_directoryEdit);
+                m_terminalEdit=new QCheckBox("Запускать в терминале",launcherGroup);m_terminalEdit->setObjectName("LauncherTerminal");m_terminalEdit->setChecked(data.terminal);launcherForm->addRow(m_terminalEdit);
+                m_keepEdit=new QCheckBox("Оставить терминал открытым",launcherGroup);m_keepEdit->setObjectName("LauncherKeepOpen");m_keepEdit->setChecked(data.keepOpen);m_keepEdit->setEnabled(data.terminal);launcherForm->addRow(m_keepEdit);
+                connect(m_terminalEdit,&QCheckBox::toggled,m_keepEdit,&QWidget::setEnabled);
+                m_originalFields<<data.directory<<(data.terminal?"true":"false")<<(data.keepOpen?"true":"false");
+            }
+        }
+        connect(m_iconEdit,&QLineEdit::textChanged,this,[this]{updateIconPreview();});
+        updateIconPreview();
     }
 
     auto *iconGroup=new QGroupBox("Значок на рабочем столе",content);
-    auto *iconRow=new QHBoxLayout(iconGroup);
+    auto *iconRow=new QGridLayout(iconGroup);
     auto *choose=new QPushButton("Выбрать картинку…",iconGroup);choose->setObjectName("ChooseDesktopIcon");
     auto *automatic=new QPushButton("Автоматически",iconGroup);automatic->setObjectName("ResetDesktopIcon");
-    iconRow->addWidget(choose);iconRow->addWidget(automatic);
+    iconRow->addWidget(choose,0,0);iconRow->addWidget(automatic,0,1);
+    if(m_isDesktopEntry){
+        auto *application=new QPushButton("Из приложения…",iconGroup);application->setObjectName("ChooseApplicationIcon");iconRow->addWidget(application,1,0,1,2);
+        connect(application,&QPushButton::clicked,this,[this]{const QString icon=CommandShortcut::chooseApplicationIcon(this);if(!icon.isEmpty()){m_customIcon.clear();m_iconEdit->setText(icon);updateIconPreview();}});
+    }
     connect(choose,&QPushButton::clicked,this,[this]{
         const QString path=QFileDialog::getOpenFileName(this,"Значок рабочего стола",QString(),"Изображения (*.png *.svg *.ico *.webp *.jpg *.jpeg *.xpm)",nullptr,QFileDialog::DontUseNativeDialog);
         if(!path.isEmpty()){m_customIcon=path;updateIconPreview();}
@@ -196,6 +221,7 @@ FilePropertiesDialog::FilePropertiesDialog(const QFileInfo &info, QWidget *paren
     contentLayout->addWidget(btnBox);
 
     root->addWidget(content);
+    if(m_isCommand){adjustSize();setFixedHeight(sizeHint().height());}
 }
 
 void FilePropertiesDialog::updateIconPreview()
@@ -205,20 +231,26 @@ void FilePropertiesDialog::updateIconPreview()
     if(!m_customIcon.isEmpty()){
         QImageReader reader(m_customIcon);
         if(reader.canRead()&&reader.size().width()<=8192&&reader.size().height()<=8192)icon=QIcon(m_customIcon);
-    }else icon=ApplicationIcons::instance()->icon(m_info,true);
+    }else{
+        if(m_iconEdit&&!m_iconEdit->text().isEmpty())icon=QFileInfo(m_iconEdit->text()).isAbsolute()?QIcon(m_iconEdit->text()):QIcon::fromTheme(m_iconEdit->text());
+        if(icon.isNull())icon=ApplicationIcons::instance()->icon(m_info,true);
+    }
     if(icon.isNull()){QFileIconProvider provider;icon=provider.icon(m_info);}
     m_iconPreview->setPixmap(icon.pixmap(32,32));
 }
 bool FilePropertiesDialog::saveChanges()
 {
     if(m_fileIdentity.isEmpty()||fileIdentity(m_info.absoluteFilePath())!=m_fileIdentity){QMessageBox::warning(this,"Файл изменился","Файл был удалён или заменён. Откройте свойства снова.");return false;}
+    const QByteArray beforeEntry=m_originalEntry;
     if(!saveDesktopEntryFields())return false;
-    if(m_customIcon!=m_originalCustomIcon){
+    const bool entryChanged=beforeEntry!=m_originalEntry;
+    if(m_customIcon!=m_originalCustomIcon||(entryChanged&&!m_customIcon.isEmpty())){
         if(!ApplicationIcons::instance()->setOverride(QFileInfo(m_info.absoluteFilePath()),m_customIcon)){
             QMessageBox::warning(this,"Значок","Не удалось сохранить значок. Выберите доступную картинку.");return false;
         }
         m_originalCustomIcon=m_customIcon;
     }
+    if(entryChanged)ApplicationIcons::instance()->invalidate(m_info);
     return true;
 }
 
@@ -232,6 +264,7 @@ void FilePropertiesDialog::loadDesktopEntryFields()
         return;
 
     m_originalEntry=file.readAll();file.seek(0);
+    m_isCommand=CommandShortcut::managed(m_originalEntry);
     QTextStream in(&file);
     bool inDesktopEntry = false;
     while (!in.atEnd()) {
@@ -251,6 +284,7 @@ void FilePropertiesDialog::loadDesktopEntryFields()
         else if (key == "Exec") m_execEdit->setText(value);
         else if (key == "Icon") m_iconEdit->setText(value);
     }
+    if(m_isCommand){CommandShortcutData data;QString error;if(CommandShortcut::decode(m_originalEntry,&data,&error)){m_nameEdit->setText(data.name);m_execEdit->setText(data.command);m_iconEdit->setText(data.icon);}}
     m_originalFields={m_nameEdit->text(),m_execEdit->text(),m_iconEdit->text()};
 }
 
@@ -259,7 +293,10 @@ bool FilePropertiesDialog::saveDesktopEntryFields()
     if (!m_isDesktopEntry || !m_nameEdit || !m_execEdit || !m_iconEdit)
         return true;
 
-    if(QStringList{m_nameEdit->text(),m_execEdit->text(),m_iconEdit->text()}==m_originalFields)return true;
+    const QString execText=m_commandEdit?m_commandEdit->toPlainText():m_execEdit->text();
+    QStringList fields{m_nameEdit->text(),execText,m_iconEdit->text()};
+    if(m_isCommand&&m_directoryEdit)fields<<m_directoryEdit->text()<<(m_terminalEdit->isChecked()?"true":"false")<<(m_keepEdit->isChecked()?"true":"false");
+    if(fields==m_originalFields)return true;
     if(QFileInfo(m_info.absoluteFilePath()).isSymLink()){
         QMessageBox::warning(this,"Ярлык приложения","Поля ссылки нельзя менять в исходном приложении. Для своего значка используйте «Выбрать картинку» ниже.");return false;
     }
@@ -336,13 +373,19 @@ bool FilePropertiesDialog::saveDesktopEntryFields()
     if (!foundExec) lines.insert(desktopEntryEnd++, "Exec=" + m_execEdit->text().trimmed());
     if (!foundIcon) lines.insert(desktopEntryEnd++, "Icon=" + m_iconEdit->text().trimmed());
 
-    const QByteArray updated=(lines.join('\n')+'\n').toUtf8();
+    QByteArray updated=(lines.join('\n')+'\n').toUtf8();
+    if(m_isCommand){
+        if(!m_directoryEdit){QMessageBox::warning(this,"Ярлык команды","Команда повреждена. Изменения не сохранены.");return false;}
+        CommandShortcutData data;data.name=m_nameEdit->text();data.command=execText;data.icon=m_iconEdit->text();data.directory=m_directoryEdit->text();data.terminal=m_terminalEdit->isChecked();data.keepOpen=m_keepEdit->isChecked();
+        QString error;if(!CommandShortcut::validate(data,&error)){QMessageBox::warning(this,"Ярлык команды",error);return false;}
+        updated=CommandShortcut::encode(data,m_originalEntry);
+    }
     QSaveFile output(m_info.absoluteFilePath());
     if(!output.open(QIODevice::WriteOnly)||!output.setPermissions(QFile::permissions(m_info.absoluteFilePath()))||output.write(updated)!=updated.size()||!output.commit()){
         QMessageBox::warning(this,"Ярлык приложения","Не удалось сохранить изменения. Исходный файл сохранён.");return false;
     }
     m_fileIdentity=fileIdentity(m_info.absoluteFilePath());
-    m_originalEntry=updated;m_originalFields={m_nameEdit->text(),m_execEdit->text(),m_iconEdit->text()};
+    m_originalEntry=updated;m_originalFields=fields;
 
     return true;
 }

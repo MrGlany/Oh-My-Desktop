@@ -30,7 +30,7 @@ public:
         int  fontSize    = 8;
     };
 
-    explicit PropertiesDialog(const Settings &s, QWidget *parent = nullptr, bool applicationsOnly = false);
+    explicit PropertiesDialog(const Settings &s, QWidget *parent = nullptr, bool applicationsOnly = false, bool iconSelectionOnly = false);
     Settings currentSettings() const;
     void selectPageMonitor(const QString &monitor);
 

@@ -1,4 +1,5 @@
 #include "desktopscene.h"
+#include "commandshortcutdialog.h"
 #include "wheelutil.h"
 #include "desktoplayout.h"
 #include "desktopicon.h"
@@ -1227,6 +1228,7 @@ void DesktopScene::showDesktopContextMenuAt(const QPoint &scenePos)
     newMenu->addAction("Folder",    [this] { onNewFolder(); });
     newMenu->addAction("Document",  [this] { onNewDocument(); });
     newMenu->addAction("Ярлык приложения…", [this] { onApplicationShortcut(); });
+    newMenu->addAction("Ярлык команды…", [this] { onCommandShortcut(); });
 
     // Rebuild System submenu
     systemMenu->clear();
@@ -1410,6 +1412,7 @@ void DesktopScene::onIconContextMenuRequested(DesktopIcon *icon, QPoint scenePos
             if (QFileInfo::exists(fi.absoluteFilePath())) {
                 auto *dlg = new FilePropertiesDialog(fi, nullptr);
                 dlg->setAttribute(Qt::WA_DeleteOnClose);
+                DesktopDialogs::DesktopKeyboardPause pause;
                 dlg->exec();
             }
         });
@@ -2062,4 +2065,25 @@ void DesktopScene::onApplicationShortcut()
             if (createApplicationShortcut(path,page,position)) picker.accept();
         });
     picker.exec();
+}
+
+void DesktopScene::onCommandShortcut(){
+    const QString page=m_pageId;const QPoint position=m_lastContextMenuPos;
+    CommandShortcutDialog dialog(m_desktopPath,nullptr);
+    dialog.setScreen(m_screen);
+    connect(this,&QObject::destroyed,&dialog,&QDialog::reject);
+    DesktopDialogs::DesktopKeyboardPause pause;
+    if(dialog.exec()!=QDialog::Accepted)return;
+    auto *layout=DesktopLayout::instance();bool exists=false;
+    for(const auto &entry:layout->pages(m_screenName))if(entry.id==page)exists=true;
+    if(!m_screen||!exists){QMessageBox::warning(nullptr,"Ярлык команды","Исходный экран или страница недоступны. Ярлык не создан.");return;}
+    QString error;const QString path=CommandShortcut::create(m_desktopPath,dialog.data(),&error);
+    if(path.isEmpty()){QMessageBox::warning(nullptr,"Ярлык команды",error);return;}
+    const QString name=QFileInfo(path).fileName();
+    if(!layout->assign({name},m_screenName,page))QMessageBox::warning(nullptr,"Ярлык команды","Ярлык создан, но не удалось сохранить его страницу.");
+    if(!m_autoArrange){
+        if(m_pageId==page){const auto cell=nearestFreeCell(posToCell(position),name);m_positions[name]=cellToPos(cell.first,cell.second);savePositions();}
+        else{QSettings cfg(configPath(),QSettings::IniFormat);cfg.beginGroup(page=="main"?"positions":"pages/"+page+"/positions");const auto cell=posToCell(position);cfg.setValue(name,cellToPos(cell.first,cell.second));cfg.sync();}
+    }
+    queueRefresh(kCreateShortcutRefreshMs);
 }

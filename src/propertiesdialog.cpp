@@ -90,10 +90,10 @@ DesktopApplicationEntry readDesktopApplication(const QString &filePath)
 }
 }
 
-PropertiesDialog::PropertiesDialog(const Settings &s, QWidget *parent, bool applicationsOnly)
+PropertiesDialog::PropertiesDialog(const Settings &s, QWidget *parent, bool applicationsOnly, bool iconSelectionOnly)
     : QDialog(parent, Qt::Dialog)
 {
-    setWindowTitle(applicationsOnly ? "Создать ярлык приложения" : "Свойства рабочего стола");
+    setWindowTitle(iconSelectionOnly ? "Выбрать значок приложения" : applicationsOnly ? "Создать ярлык приложения" : "Свойства рабочего стола");
     setObjectName("PropertiesDialog");
     setFixedWidth(560);
     setSizeGripEnabled(false);
@@ -260,7 +260,7 @@ PropertiesDialog::PropertiesDialog(const Settings &s, QWidget *parent, bool appl
     appLayout->setSpacing(6);
 
     auto *description = new QLabel(
-        "Выберите приложение, чтобы создать его ярлык на рабочем столе.", appGroup);
+        iconSelectionOnly ? "Выберите приложение, значок которого нужно использовать." : "Выберите приложение, чтобы создать его ярлык на рабочем столе.", appGroup);
     description->setWordWrap(true);
     appLayout->addWidget(description);
 
@@ -273,7 +273,7 @@ PropertiesDialog::PropertiesDialog(const Settings &s, QWidget *parent, bool appl
     m_appList->setUniformItemSizes(true);
     appLayout->addWidget(m_appList, 1);
 
-    m_createShortcutButton = new QPushButton("Создать ярлык", appGroup);
+    m_createShortcutButton = new QPushButton(iconSelectionOnly ? "Выбрать значок" : "Создать ярлык", appGroup);
     m_createShortcutButton->setEnabled(false);
     appLayout->addWidget(m_createShortcutButton, 0, Qt::AlignRight);
 

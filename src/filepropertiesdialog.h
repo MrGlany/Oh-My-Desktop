@@ -6,6 +6,8 @@
 
 class QLineEdit;
 class QLabel;
+class QCheckBox;
+class QPlainTextEdit;
 
 class FilePropertiesDialog : public QDialog
 {
@@ -28,4 +30,8 @@ private:
     QLineEdit *m_nameEdit = nullptr;
     QLineEdit *m_execEdit = nullptr;
     QLineEdit *m_iconEdit = nullptr;
+    QLineEdit *m_directoryEdit=nullptr;
+    QCheckBox *m_terminalEdit=nullptr,*m_keepEdit=nullptr;
+    bool m_isCommand=false;
+    QPlainTextEdit *m_commandEdit=nullptr;
 };

@@ -1,4 +1,5 @@
 #include "desktopapplaunch.h"
+#include "commandshortcut.h"
 #include "desktoptextdialog.h"
 #include "launcherutil.h"
 #include "themeutil.h"
@@ -83,6 +84,11 @@ class LaunchJob final : public QObject {
         }else if(status=="unavailable"){
             info("Приложение недоступно","Приложение сейчас недоступно. Если оно находится на другом диске, подключите диск и попробуйте снова. Ярлык сохранён.");
         }else{
+            if(CommandShortcut::managed(contents)){
+                CommandShortcutData data;QString error;
+                if(!CommandShortcut::decode(contents,&data,&error)||!CommandShortcut::launch(data,&error))info("Ярлык команды",error.isEmpty()?"Не удалось запустить команду.":error);
+                done();return;
+            }
             QString exec=command;exec.replace(QRegularExpression("%[fFuUdDnNickvm]"),"");exec=exec.trimmed();
             if(!exec.isEmpty())LauncherUtil::startDetachedWindowedCommand(exec);
             else LauncherUtil::startDetachedWindowedProgram("xdg-open",{path});

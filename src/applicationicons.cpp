@@ -41,6 +41,7 @@ bool ApplicationIcons::setOverride(const QFileInfo &file,const QString &image){
     settings.endGroup();settings.sync();if(settings.status()!=QSettings::NoError)return false;
     emit changed(file.absoluteFilePath());return true;
 }
+void ApplicationIcons::invalidate(const QFileInfo &file){m_cache.remove(file.absoluteFilePath());emit changed(file.absoluteFilePath());}
 void ApplicationIcons::moveOverride(const QString &oldPath,const QString &newPath){
     QSettings settings(settingsPath(),QSettings::IniFormat);
     settings.beginGroup(key(oldPath));const auto image=settings.value("image").toString(),id=settings.value("identity").toString();settings.endGroup();

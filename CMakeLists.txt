@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(OhMyDesktop VERSION 1.0.2 LANGUAGES CXX)
+project(OhMyDesktop VERSION 1.0.3 LANGUAGES CXX)
 include(GNUInstallDirs)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -11,6 +11,8 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 find_package(LayerShellQt REQUIRED)
 
 set(SOURCES
+    src/commandshortcut.cpp
+    src/commandshortcutdialog.cpp
     src/applicationicons.cpp
     src/desktopapplaunch.cpp
     src/dolphinintegration.cpp
@@ -151,6 +153,7 @@ if(OMD_BUILD_PROPERTIES_CHECK)
     add_executable(properties-check tests/properties_check.cpp ${PROPERTIES_SOURCES} ${HEADERS} ${RESOURCES})
     target_include_directories(properties-check PRIVATE src)
     target_link_libraries(properties-check PRIVATE Qt6::Widgets Qt6::Network Qt6::GuiPrivate Qt6::Test LayerShellQt::Interface)
+    add_test(NAME command_shortcuts COMMAND /usr/bin/python3 ${CMAKE_SOURCE_DIR}/tests/run_command_shortcut_check.py $<TARGET_FILE:properties-check>)
     add_test(NAME inline_rename COMMAND /usr/bin/python3 ${CMAKE_SOURCE_DIR}/tests/run_inline_rename_check.py $<TARGET_FILE:properties-check>)
     add_test(NAME primary_monitor_selection COMMAND /usr/bin/python3 ${CMAKE_SOURCE_DIR}/tests/run_primary_monitor_check.py $<TARGET_FILE:properties-check>)
     add_test(NAME native_app_launch COMMAND /usr/bin/python3 ${CMAKE_SOURCE_DIR}/tests/run_native_launch_check.py $<TARGET_FILE:properties-check>)
@@ -167,4 +170,12 @@ if(OMD_BUILD_PROPERTIES_CHECK)
     else()
         add_test(NAME desktop_pages COMMAND /usr/bin/python3 ${CMAKE_SOURCE_DIR}/tests/run_pages_check.py $<TARGET_FILE:properties-check>)
     endif()
+endif()
+
+option(OMD_BUILD_LABEL_CHECK "Build isolated icon label wrapping check" ${OMD_BUILD_PROPERTIES_CHECK})
+if(OMD_BUILD_LABEL_CHECK)
+    add_executable(label-check tests/label_check.cpp)
+    target_include_directories(label-check PRIVATE src)
+    target_link_libraries(label-check PRIVATE Qt6::Gui)
+    add_test(NAME icon_label_wrapping COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=generic $<TARGET_FILE:label-check>)
 endif()

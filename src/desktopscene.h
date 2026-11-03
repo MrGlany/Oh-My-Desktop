@@ -74,6 +74,7 @@ private slots:
     void onDeleteKeys(bool permanent);
     void onFileDroppedOnTrash(const QString &filePath);
     void onApplicationShortcut();
+    void onCommandShortcut();
     void onNewFolder();
     void onNewDocument();
     void onExtractArchive(const QFileInfo &fileInfo);

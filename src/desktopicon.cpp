@@ -1,6 +1,8 @@
 #include "desktopicon.h"
+#include "desktoplabel.h"
 #include <QPointer>
 #include "launcherutil.h"
+#include "commandshortcut.h"
 #include "desktopconstants.h"
 #include "applicationicons.h"
 #include "trashmonitor.h"
@@ -27,75 +29,16 @@
 #include <QFile>
 #include <QTextStream>
 
-// ── Elided-label helpers ────────────────────────────────────────────────────
-// Generates candidate strings for elision, ordered from longest to shortest.
-// Each candidate truncates at a natural break point (underscore, hyphen, dot,
-// space) and appends the ellipsis character.
-static void elisionCandidates(const QString &name, QVector<QString> &out)
-{
-    out.clear();
-    out.append(name);  // full name - check first, no ellipsis needed
-
-    // Collect break positions: AFTER every underscore, hyphen, dot, or space.
-    QVector<int> breaks;
-    for (int i = 0; i < name.size(); ++i) {
-        const QChar c = name[i];
-        if (c == '_' || c == '-' || c == '.' || c == ' ')
-            breaks.append(i + 1);
-    }
-    // Add evenly-spaced mid-word fallbacks so we always have enough candidates.
-    const int step = qMax(1, name.size() / 8);
-    for (int i = step; i < name.size(); i += step)
-        breaks.append(i);
-
-    std::sort(breaks.begin(), breaks.end());
-    breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
-
-    // Iterate from the END (longest prefixes) to the beginning (shortest).
-    // This way the first candidate that fits has the maximum visible text.
-    for (int i = breaks.size() - 1; i >= 0; --i) {
-        const int b = breaks[i];
-        if (b > 0 && b < name.size()) {
-            QString cand = name.left(b);
-            cand.append(QChar(0x2026));  // …
-            out.append(cand);
-        }
-    }
-    // Fallback: three ellipsis chars (always fits).
-    out.append(QString(3, QChar(0x2026)));
-}
-
-// Returns a 2-line elided version of *name* that fits inside *availWidth*.
-// Tries natural break points first (underscores, dots) so the ellipsis never
-// appears in the middle of a word.
-static QString buildElided(const QFontMetrics &fm, const QString &name,
-                            int availWidth, int maxLines)
-{
-    const QRect testRect(0, 0, availWidth, 9999);
-    const int   maxH = fm.lineSpacing() * maxLines;
-    const int   flags = Qt::AlignLeft | Qt::TextWrapAnywhere;
-
-    if (fm.boundingRect(testRect, flags, name).height() <= maxH)
-        return name;
-
-    QVector<QString> candidates;
-    elisionCandidates(name, candidates);
-
-    // The first candidate is the full name (already checked above).  Walk
-    // through the progressively shorter ones until one fits.
-    for (int i = 1; i < candidates.size(); ++i) {
-        if (fm.boundingRect(testRect, flags, candidates[i]).height() <= maxH)
-            return candidates[i];
-    }
-    // Last resort: should always fit (three ellipsis chars).
-    return candidates.last();
-}
-
-
 static DesktopEntryData parseDesktopEntry(const QString &filePath) {
     DesktopEntryData data;
     QFile f(filePath);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return data;
+    const QByteArray content=f.read(1024*1024);
+    if(CommandShortcut::managed(content)){
+        CommandShortcutData command;QString error;
+        if(CommandShortcut::decode(content,&command,&error)){data.name=command.name;data.icon=command.icon;return data;}
+    }
+    f.seek(0);
     QTextStream in(&f);
     bool inDesktop = false;
     while (!in.atEnd()) {
@@ -133,7 +76,7 @@ DesktopIcon::DesktopIcon(const QFileInfo &fileInfo, int iconSize, bool showPrevi
     setMouseTracking(true);
 
     connect(ApplicationIcons::instance(),&ApplicationIcons::changed,this,[this](const QString &path){
-        if(path==m_fileInfo.absoluteFilePath()){resolveIcon();update();if(parentWidget())parentWidget()->update();}
+        if(path==m_fileInfo.absoluteFilePath()){m_fileInfo.refresh();if(m_isDesktopFile)m_desktopEntry=parseDesktopEntry(path);m_cachedLabelFont=QFont();resolveIcon();update();if(parentWidget())parentWidget()->update();}
     });
     m_renameTimer.setSingleShot(true);
     connect(&m_renameTimer,&QTimer::timeout,this,[this]{
@@ -187,7 +130,6 @@ QString DesktopIcon::virtualLabel() const
 
 void DesktopIcon::rebuildLabel(const QFont &font)
 {
-    const QFontMetrics fm(font);
     QString fullName;
     if (isVirtual()) {
         fullName = virtualLabel();
@@ -197,10 +139,10 @@ void DesktopIcon::rebuildLabel(const QFont &font)
         fullName = m_fileInfo.fileName();
     }
     const int avail = iconW() - kIconLabelPadding;
-    m_labelElided         = buildElided(fm, fullName, avail, 2);
+    m_labelElided         = desktopLabelText(font, fullName, avail, 2);
     // Selected state allows one extra line for more information.  The
     // paintEvent clamps the highlight to widget bounds as a safety net.
-    m_labelElidedSelected = buildElided(fm, fullName, avail, 2 + kIconLabelExtraLines);
+    m_labelElidedSelected = desktopLabelText(font, fullName, avail, 2 + kIconLabelExtraLines);
     m_tipText = fullName;
 }
 
@@ -500,7 +442,7 @@ void DesktopIcon::paintEvent(QPaintEvent *)
     const int maxTextH = height() - textTop;
     const QRect measureRect(kIconLabelMarginX, textTop, iconW() - kIconLabelPadding, maxTextH);
     const QRect boundRect = fm.boundingRect(measureRect,
-        Qt::AlignTop | Qt::AlignHCenter | Qt::TextWrapAnywhere, label);
+        Qt::AlignTop | Qt::AlignHCenter, label);
     const int highlightH = qMin(maxTextH, qMax(fm.height() + kIconLabelMinHeightPadding, boundRect.height() + kIconLabelMinHeightPadding));
     const QRect highlightRect(0, textTop, iconW(), highlightH);
     const QRect textRect = highlightRect.adjusted(kIconLabelMarginX, kIconLabelMarginX, -kIconLabelMarginX, -kIconLabelMarginX);
@@ -519,9 +461,9 @@ void DesktopIcon::paintEvent(QPaintEvent *)
 
     // Shadow + label
     p.setPen(QColor(0, 0, 0, 160));
-    p.drawText(textRect.translated(1, 1), Qt::AlignTop | Qt::AlignHCenter | Qt::TextWrapAnywhere, label);
+    p.drawText(textRect.translated(1, 1), Qt::AlignTop | Qt::AlignHCenter, label);
     p.setPen(Qt::white);
-    p.drawText(textRect, Qt::AlignTop | Qt::AlignHCenter | Qt::TextWrapAnywhere, label);
+    p.drawText(textRect, Qt::AlignTop | Qt::AlignHCenter, label);
 }
 
 void DesktopIcon::hideEvent(QHideEvent *event){
