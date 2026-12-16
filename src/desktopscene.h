@@ -25,6 +25,8 @@
 class DesktopIcon;
 class QPlainTextEdit;
 
+class InlineMenu;
+
 class DesktopScene : public QWidget
 {
     Q_OBJECT
@@ -134,6 +136,7 @@ private:
     void applyFont(const QString &family, int size); // update font on all icons
     void setupHyprlandIPC(); // socket2 connection + event parsing (extracted to desktopscene_ipc.cpp)
     QRect workArea() const;    // screen work area in scene-local coordinates
+    void popupContextMenu(InlineMenu *menu, const QPoint &pos);
     QRect menuBoundary() const; // popup boundary respecting panel reserved areas
     void showDesktopContextMenuAt(const QPoint &scenePos);
 
@@ -194,6 +197,7 @@ private:
     QString             m_fontFamily  = "MS Sans Serif";
     int                 m_fontSize    = 8;
 
+    QWidget            *m_menuSurface    = nullptr;
     QWidget            *m_ctxMenu        = nullptr;
     QWidget            *m_ctxArrangeMenu = nullptr;
     QWidget            *m_iconCtxMenu    = nullptr;

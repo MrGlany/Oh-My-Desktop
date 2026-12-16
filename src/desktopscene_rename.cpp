@@ -35,8 +35,18 @@ bool DesktopScene::renameEntry(const QFileInfo &file,const QString &name,const Q
     }
     if(target==oldName)return true;
     const QString newPath=file.absolutePath()+"/"+target;
-    if(!FileTransfer::run(oldPath,newPath,true,false,this,error)){
-        *error="Не удалось переименовать. Существующие файлы не заменены.\n"+*error;return false;
+    const auto nameTaken = [&] {
+        const QFileInfo destination(newPath);
+        if (!destination.exists() && !destination.isSymLink()) return false;
+        *error = QStringLiteral("На рабочем столе уже есть объект с именем «%1». Выберите другое имя.")
+                     .arg(target);
+        return true;
+    };
+    if (nameTaken()) return false;
+    if (!FileTransfer::run(oldPath, newPath, true, false, this, error)) {
+        if (!nameTaken())
+            *error = "Не удалось переименовать. Существующие файлы не заменены.\n" + *error;
+        return false;
     }
     ApplicationIcons::instance()->moveOverride(oldPath,newPath);
     claimEntry(target);m_selectAfterRename=target;
@@ -72,6 +82,7 @@ void DesktopScene::onRenameRequested(DesktopIcon *icon){
     if(!renameEntry(file,name,identity,&error)){
         DesktopDialogs::DesktopKeyboardPause pause;
         QMessageBox warning(QMessageBox::Warning,"Переименование",error,QMessageBox::Ok,nullptr);
+        warning.setTextFormat(Qt::PlainText);
         warning.setWindowModality(Qt::ApplicationModal);warning.exec();
     }
 }
@@ -97,7 +108,7 @@ void DesktopScene::onInlineRenameRequested(DesktopIcon *icon){
     edit->setWordWrapMode(QTextOption::WrapAnywhere);
     edit->setPlainText(m_inlineFile.fileName());
     edit->setToolTip("Enter — сохранить, Esc — отменить");layout->addWidget(edit);
-    auto *error=new QLabel(box);m_inlineError=error;error->setObjectName("InlineRenameError");error->setWordWrap(true);error->hide();layout->addWidget(error);
+    auto *error=new QLabel(box);m_inlineError=error;error->setObjectName("InlineRenameError");error->setWordWrap(true);error->setTextFormat(Qt::PlainText);error->hide();layout->addWidget(error);
     const QRect area=rect().adjusted(3,3,-3,-3);
     box->setFixedWidth(qMin(area.width(),qMax(140,icon->width()+64)));
     auto fitEditor=[this,edit,box]{

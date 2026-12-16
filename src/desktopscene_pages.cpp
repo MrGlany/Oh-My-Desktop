@@ -58,7 +58,7 @@ bool DesktopScene::cellReserved(int col,int row) const {
     return m_pager && QRect(cellToPos(col,row),QSize(m_iconSize+kIconExtraWidth,m_iconSize+kIconExtraHeight)).intersects(m_pager->geometry().adjusted(-6,-4,6,4));
 }
 void DesktopScene::resizeEvent(QResizeEvent *e) {
-    finishInlineRename(false);finishPageAnimation();QWidget::resizeEvent(e);updatePager();
+    finishInlineRename(false);finishPageAnimation();closeAllMenus();QWidget::resizeEvent(e);updatePager();
 }
 bool DesktopScene::setCurrentPage(const QString &id) {
     m_pageStepDirection=0;

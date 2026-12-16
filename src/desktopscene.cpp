@@ -9,6 +9,8 @@
 #include "filetransfer.h"
 #include "shortcutname.h"
 
+#include <LayerShellQt/Window>
+
 #include <cmath>
 #include <QDialog>
 #include <QPlainTextEdit>
@@ -160,12 +162,24 @@ DesktopScene::DesktopScene(QScreen *screen, QWidget *parent)
             m_watcher->addPath(m_desktopPath);
     });
 
-    // In-surface menus (child widgets, same wl_surface, no popup grab)
-    m_ctxArrangeMenu = new InlineMenu(this);
-    m_ctxMenu        = new InlineMenu(this);
-    m_iconCtxMenu    = new InlineMenu(this);
-    m_newMenu        = new InlineMenu(this);
-    m_systemMenu     = new InlineMenu(this);
+    // A separate surface keeps the menu above applications while the icons
+    // stay on the desktop layer. Its transparent area catches dismissal clicks.
+    QWidget *menuParent = this;
+    if (qobject_cast<DesktopWindow *>(parent) && QGuiApplication::platformName() == "wayland") {
+        m_menuSurface = new QWidget(this, Qt::Tool | Qt::FramelessWindowHint);
+        m_menuSurface->setAttribute(Qt::WA_TranslucentBackground);
+        m_menuSurface->setFocusPolicy(Qt::StrongFocus);
+        m_menuSurface->setObjectName("DesktopMenuSurface");
+        m_menuSurface->installEventFilter(this);
+        menuParent = m_menuSurface;
+    }
+    m_ctxArrangeMenu = new InlineMenu(menuParent);
+    m_ctxMenu        = new InlineMenu(menuParent);
+    m_iconCtxMenu    = new InlineMenu(menuParent);
+    m_newMenu        = new InlineMenu(menuParent);
+    m_systemMenu     = new InlineMenu(menuParent);
+    m_ctxMenu->installEventFilter(this);
+    m_iconCtxMenu->installEventFilter(this);
     initializePages();
 
     // Tooltip - top-level Qt::ToolTip window so Hyprland places it above layer-shell surfaces.
@@ -219,6 +233,19 @@ DesktopScene::DesktopScene(QScreen *screen, QWidget *parent)
 bool DesktopScene::eventFilter(QObject *obj, QEvent *e)
 {
     if(filterInlineRenameEvent(obj,e))return true;
+    if (m_menuSurface) {
+        if (obj == m_menuSurface
+            && (e->type() == QEvent::MouseButtonPress
+                || (e->type() == QEvent::KeyPress
+                    && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape))) {
+            closeAllMenus();
+            return true;
+        }
+        if ((obj == m_ctxMenu || obj == m_iconCtxMenu) && e->type() == QEvent::Hide
+            && m_ctxMenu->isHidden() && m_iconCtxMenu->isHidden()) {
+            m_menuSurface->hide();
+        }
+    }
     auto *icon = qobject_cast<DesktopIcon *>(obj);
     if (!icon) return false;
     if(m_inlineEditor){m_tooltipTimer->stop();m_tooltipWindow->hide();return false;}
@@ -672,11 +699,6 @@ void DesktopScene::refresh()
     // This prevents crashes when a menu is open during a filesystem
     // change (e.g. rename) that triggers this refresh.
     closeAllMenus();
-    if (m_ctxMenu)        static_cast<InlineMenu*>(m_ctxMenu)->hide();
-    if (m_iconCtxMenu)    static_cast<InlineMenu*>(m_iconCtxMenu)->hide();
-    if (m_ctxArrangeMenu) static_cast<InlineMenu*>(m_ctxArrangeMenu)->hide();
-    if (m_newMenu)        static_cast<InlineMenu*>(m_newMenu)->hide();
-    if (m_systemMenu)     static_cast<InlineMenu*>(m_systemMenu)->hide();
 
     clearDragFeedbackCursor();
     m_lastTypeSelectChar = QChar();
@@ -881,6 +903,11 @@ void DesktopScene::keyPressEvent(QKeyEvent *event)
 {
     for(auto *icon:m_icons)icon->cancelPendingRename();
     const int key = event->key();
+    if (key == Qt::Key_Escape && (m_ctxMenu->isVisible() || m_iconCtxMenu->isVisible())) {
+        closeAllMenus();
+        event->accept();
+        return;
+    }
 
     // Ctrl+C / Ctrl+X / Ctrl+V, clipboard
     if (event->modifiers() == Qt::ControlModifier) {
@@ -1206,11 +1233,7 @@ void DesktopScene::contextMenuEvent(QContextMenuEvent *event)
 
 void DesktopScene::showDesktopContextMenuAt(const QPoint &scenePos)
 {
-    if (m_ctxMenu)        static_cast<InlineMenu*>(m_ctxMenu)->closeAllImmediate();
-    if (m_iconCtxMenu)    static_cast<InlineMenu*>(m_iconCtxMenu)->closeAllImmediate();
-    if (m_ctxArrangeMenu) static_cast<InlineMenu*>(m_ctxArrangeMenu)->closeAllImmediate();
-    if (m_newMenu)        static_cast<InlineMenu*>(m_newMenu)->closeAllImmediate();
-    if (m_systemMenu)     static_cast<InlineMenu*>(m_systemMenu)->closeAllImmediate();
+    closeAllMenus();
 
     auto *menu    = static_cast<InlineMenu*>(m_ctxMenu);
     auto *arrange = static_cast<InlineMenu*>(m_ctxArrangeMenu);
@@ -1308,7 +1331,7 @@ void DesktopScene::showDesktopContextMenuAt(const QPoint &scenePos)
     menu->addAction("Properties...", [this] { onShowProperties(); });
 
     m_lastContextMenuPos = scenePos;
-    menu->popup(scenePos, menuBoundary());
+    popupContextMenu(menu, scenePos);
 }
 
 // ── Icon interaction slots ────────────────────────────────────────────────────
@@ -1352,9 +1375,7 @@ void DesktopScene::onIconContextMenuRequested(DesktopIcon *icon, QPoint scenePos
     if (!icon || !m_icons.contains(icon))
         return;
 
-    // Close any open desktop context menu first
-    if (m_ctxMenu && m_ctxMenu->isVisible())
-        static_cast<InlineMenu*>(m_ctxMenu)->closeAllImmediate();
+    closeAllMenus();
 
     auto *menu = static_cast<InlineMenu*>(m_iconCtxMenu);
     menu->clear();
@@ -1386,10 +1407,7 @@ void DesktopScene::onIconContextMenuRequested(DesktopIcon *icon, QPoint scenePos
         menu->addAction("Copy",  [this] { copySelectedIcons(); });
         menu->addAction("Cut",   [this] { cutSelectedIcons(); });
         menu->addSep();
-        menu->addAction("Rename", [this, fi, menu] {
-            static_cast<InlineMenu*>(menu)->closeAll();
-            static_cast<InlineMenu*>(menu)->hide();
-
+        menu->addAction("Rename", [this, fi] {
             // Find the icon by path at click time.
             for (auto *i : m_icons) {
                 if (!i->isVirtual() && i->fileInfo().absoluteFilePath() == fi.absoluteFilePath()) {
@@ -1444,7 +1462,7 @@ void DesktopScene::onIconContextMenuRequested(DesktopIcon *icon, QPoint scenePos
 
     menu->addSep();
     menu->addAction("Переместить на страницу…",[this]{chooseIconPage();});
-    menu->popup(scenePos, menuBoundary());
+    popupContextMenu(menu, scenePos);
 }
 
 // onIconDragStarted, onIconDragging, desktopscene_dragdrop.cpp
@@ -1910,10 +1928,35 @@ void DesktopScene::onShowHiddenToggled()
 
 // arrangeAll, desktopscene_grid.cpp
 
+void DesktopScene::popupContextMenu(InlineMenu *menu, const QPoint &pos)
+{
+    if (m_menuSurface) {
+        m_tooltipTimer->stop();
+        m_tooltipWindow->hide();
+        m_menuSurface->setScreen(m_screen);
+        m_menuSurface->setFixedSize(size());
+        m_menuSurface->winId();
+        auto *layer = LayerShellQt::Window::get(m_menuSurface->windowHandle());
+        layer->setScreen(m_screen);
+        layer->setScope("oh-my-desktop-menu");
+        using Layer = LayerShellQt::Window;
+        layer->setLayer(Layer::LayerOverlay);
+        layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft);
+        layer->setExclusiveZone(-1);
+        layer->setDesiredSize(size());
+        layer->setActivateOnShow(false);
+        layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+        m_menuSurface->show();
+        m_menuSurface->setFocus();
+    }
+    menu->popup(pos, menuBoundary());
+}
+
 void DesktopScene::closeAllMenus()
 {
-    if (m_ctxMenu)     static_cast<InlineMenu*>(m_ctxMenu)->closeAll();
-    if (m_iconCtxMenu) static_cast<InlineMenu*>(m_iconCtxMenu)->closeAll();
+    if (m_ctxMenu)     static_cast<InlineMenu*>(m_ctxMenu)->closeAllImmediate();
+    if (m_iconCtxMenu) static_cast<InlineMenu*>(m_iconCtxMenu)->closeAllImmediate();
+    if (m_menuSurface) m_menuSurface->hide();
 }
 
 void DesktopScene::onShowProperties()

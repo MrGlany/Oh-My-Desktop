@@ -63,7 +63,10 @@ static int inlineRenameCheck(){
         if(!editor()||QFileInfo::exists(path+"/../escape.txt"))return 24;
         edit->setPlainText("taken.txt");QTest::keyClick(edit,Qt::Key_Return);
         QFile taken(path+"/taken.txt");if(!taken.open(QIODevice::ReadOnly)||taken.readAll()!="existing target\n"||!editor())return 25;
-        auto *error=scene.findChild<QLabel*>("InlineRenameError");if(!error||!error->isVisible())return 26;
+        auto *error=scene.findChild<QLabel*>("InlineRenameError");
+        if (!error || !error->isVisible()
+            || !error->text().contains("уже есть объект с именем «taken.txt»"))
+            return 26;
         edit->setPlainText("Новое имя.txt");
         if(!write(path+"/unrelated.txt","other file\n"))return 27;
         QTest::qWait(600);if(editor()!=edit||edit->toPlainText()!="Новое имя.txt")return 28;
@@ -100,10 +103,28 @@ static int inlineRenameCheck(){
         QTimer::singleShot(30,[&]{auto *dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());modal=dialog&&dialog->objectName()=="DesktopTextInput";if(dialog)dialog->reject();});
         auto *folder=layoutIcon(scene,"Новая папка");if(!folder)return 39;
         emit folder->renameRequested(folder);QTest::qWait(250);if(!modal||editor())return 40;
+        // A dangling shortcut on another page still reserves its name.
+        auto sets = DesktopLayout::instance()->pageSets();
+        sets["DP-1"].append(DesktopPage{"other","Другая"});
+        if (!DesktopLayout::instance()->replacePages(sets)
+            || !QFile::link(path+"/missing-target", path+"/taken-link")
+            || !DesktopLayout::instance()->assign({"taken-link"}, "DP-1", "other"))
+            return 48;
+        QTest::qWait(600);
+        edit = start("renamed-link");
+        if (!edit || layoutIcon(scene, "taken-link")) return 49;
+        edit->setPlainText("taken-link");
+        QTest::keyClick(edit, Qt::Key_Return);
+        error = scene.findChild<QLabel*>("InlineRenameError");
+        if (!error || !error->isVisible() || !error->text().contains("«taken-link»")
+            || !QFileInfo(path+"/renamed-link").isSymLink()
+            || !QFileInfo(path+"/taken-link").isSymLink())
+            return 50;
+        QTest::keyClick(edit, Qt::Key_Escape);
+        QTest::qWait(300);
         // Switching page cancels an unfinished inline edit without renaming files.
         edit=start("renamed-link");if(!edit)return 41;edit->setPlainText("cancel-on-page-change");
-        auto sets=DesktopLayout::instance()->pageSets();sets["DP-1"].append(DesktopPage{"other","Другая"});
-        if(!DesktopLayout::instance()->replacePages(sets)||!scene.setCurrentPage("other"))return 42;
+        if(!scene.setCurrentPage("other"))return 42;
         QTest::keyClick(edit,Qt::Key_Return); // Page changed before its queued repaint.
         QTest::qWait(500);if(editor()||QFileInfo(path+"/cancel-on-page-change").isSymLink()||!QFileInfo(path+"/renamed-link").isSymLink())return 43;
         return 0;

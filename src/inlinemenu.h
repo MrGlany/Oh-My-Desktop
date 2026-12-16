@@ -11,8 +11,8 @@
 class QPropertyAnimation;
 class QTimer;
 
-// Lightweight replacement for QMenu - implemented as a child widget
-// to avoid Wayland popup grab issues with layer-shell surfaces.
+// Child widget menu used by the desktop's Wayland overlay.
+// Submenus share the surface and avoid Wayland popup grabs.
 class InlineMenu : public QWidget {
     Q_OBJECT
 public:

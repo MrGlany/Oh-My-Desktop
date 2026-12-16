@@ -423,7 +423,8 @@ void InlineMenu::mousePressEvent(QMouseEvent *ev) {
         int idx = hitTest(ev->pos());
         if (idx >= 0 && !m_items[idx].isSep && !m_items[idx].isSub) {
             auto fn = m_items[idx].fn;
-            closeAll();
+            closeAllImmediate();
+            ev->accept();
             if (fn) fn();
             return;
         }
